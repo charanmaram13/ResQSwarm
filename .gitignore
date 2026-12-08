@@ -1,0 +1,29 @@
+# Python / FastAPI
+backend/.venv/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / React / Vite
+frontend/node_modules/
+frontend/dist/
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment & Secrets
+.env
+.env.local
+backend/.env
+frontend/.env.local
+*.pem
+*.json.key
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
