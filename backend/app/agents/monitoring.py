@@ -14,6 +14,7 @@ from app.models.schemas import (
     RoadBlockage,
     SeverityLevel,
     VehicleStatus,
+    utc_now_iso,
 )
 from app.services.store import OperationalStore
 from app.services.ws_manager import WebSocketManager
@@ -85,14 +86,19 @@ class MonitoringAgent(BaseAgent):
                     matching_route.progress_pct = 100.0
                     matching_route.status = "completed"
                 if vehicle:
-                    vehicle.status = VehicleStatus.AVAILABLE
-                    vehicle.assigned_operation_id = None
-                    vehicle.assigned_location_name = None
-                    if matching_route and matching_route.waypoints:
-                        # Return simulated telemetry to home warehouse on cycle end
-                        wh = self.store.warehouses.get(vehicle.home_warehouse_id)
-                        if wh:
-                            vehicle.current_coordinates = wh.coordinates
+                    has_remaining_legs = any(
+                        other.vehicle_id == item.vehicle_id and other.progress_pct < 100.0
+                        for other in plan.delivery_schedule
+                    )
+                    if not has_remaining_legs:
+                        vehicle.status = VehicleStatus.AVAILABLE
+                        vehicle.assigned_operation_id = None
+                        vehicle.assigned_location_name = None
+                        if matching_route and matching_route.waypoints:
+                            # Return simulated telemetry to home warehouse on cycle end
+                            wh = self.store.warehouses.get(vehicle.home_warehouse_id)
+                            if wh:
+                                vehicle.current_coordinates = wh.coordinates
             else:
                 all_done = False
                 item.status = "delivering" if item.progress_pct >= 70.0 else "en_route"
@@ -117,6 +123,7 @@ class MonitoringAgent(BaseAgent):
 
             updated_items.append(f"{item.vehicle_callsign} -> {item.location_name}: {item.progress_pct}%")
 
+        plan.updated_at = utc_now_iso()
         if all_done:
             plan.status = OperationStatus.COMPLETED
             await self.emit_activity(

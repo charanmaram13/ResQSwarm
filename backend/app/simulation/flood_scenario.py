@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from app.agents.command_orchestrator import CommandOrchestratorAgent
 from app.models.schemas import (
@@ -79,7 +79,18 @@ class FloodSimulationRunner:
         self.store = store
         self.ws = ws
         self.orchestrator = orchestrator
-        self._active_task: Optional[asyncio.Task] = None
+        self._pre_task: Optional[asyncio.Task] = None
+        self._delivery_tasks: Dict[str, asyncio.Task] = {}
+
+    def cancel_all(self) -> None:
+        """Cancel any active pre-approval or post-approval simulation background tasks."""
+        if self._pre_task and not self._pre_task.done():
+            self._pre_task.cancel()
+        self._pre_task = None
+        for task in list(self._delivery_tasks.values()):
+            if not task.done():
+                task.cancel()
+        self._delivery_tasks.clear()
 
     async def _update_sim_status(
         self,
@@ -105,12 +116,13 @@ class FloodSimulationRunner:
 
     async def start_flood_simulation(self, fast_mode: bool = False) -> SimulationStatus:
         """Reset state and run steps 1-11 asynchronously, pausing at Human Approval."""
-        if self._active_task and not self._active_task.done():
-            self._active_task.cancel()
+        if self._pre_task and not self._pre_task.done():
+            self._pre_task.cancel()
             try:
-                await self._active_task
+                await self._pre_task
             except asyncio.CancelledError:
                 pass
+        self.cancel_all()
 
         self.store.reset_for_simulation()
         delay = 0.05 if fast_mode else 0.45
@@ -211,7 +223,7 @@ class FloodSimulationRunner:
         if fast_mode:
             await _run_pre_approval()
         else:
-            self._active_task = asyncio.create_task(_run_pre_approval())
+            self._pre_task = asyncio.create_task(_run_pre_approval())
         return self.store.simulation_status
 
     async def start_post_approval_delivery_simulation(
@@ -300,8 +312,18 @@ class FloodSimulationRunner:
                 logger.info("Post-approval simulation cancelled")
             except Exception as exc:
                 logger.exception("Post-approval delivery simulation error: %s", exc)
+                await self._update_sim_status(
+                    0,
+                    "error",
+                    f"Delivery simulation error: {exc}",
+                    running=False,
+                    operation_id=operation_id,
+                )
 
         if fast_mode:
             await _run_delivery_ticks()
         else:
-            self._active_task = asyncio.create_task(_run_delivery_ticks())
+            existing = self._delivery_tasks.get(operation_id)
+            if existing and not existing.done():
+                existing.cancel()
+            self._delivery_tasks[operation_id] = asyncio.create_task(_run_delivery_ticks())

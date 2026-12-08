@@ -16,41 +16,89 @@ const RAW_API_BASE =
   (import.meta.env.PROD ? DEFAULT_PROD_API_URL : "");
 const API_BASE = RAW_API_BASE.replace(/\/+$/, "");
 
+const DEFAULT_TIMEOUT_MS = 25000;
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
-  token?: string | null
+  token?: string | null,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
-    ...((options.headers as Record<string, string>) || {}),
-  };
+  const headers = new Headers(options.headers);
+  if (options.body !== undefined && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
+    headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const externalSignal = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  const timerId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      throw new Error("Request timed out or was cancelled");
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timerId);
+    if (externalSignal) {
+      externalSignal.removeEventListener("abort", onExternalAbort);
+    }
+  }
 
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
-    try {
-      const errBody = await res.json();
-      if (errBody?.detail) {
-        detail = typeof errBody.detail === "string" ? errBody.detail : JSON.stringify(errBody.detail);
+    const text = await res.text().catch(() => "");
+    if (text) {
+      try {
+        const errBody = JSON.parse(text) as {
+          detail?: unknown;
+          message?: unknown;
+          error?: unknown;
+        };
+        const candidate = errBody?.detail ?? errBody?.message ?? errBody?.error;
+        if (candidate) {
+          detail = typeof candidate === "string" ? candidate : JSON.stringify(candidate);
+        }
+      } catch {
+        const trimmed = text.trim();
+        if (trimmed && !trimmed.startsWith("<")) {
+          detail = trimmed.slice(0, 200);
+        }
       }
-    } catch {
-      // keep generic message
     }
     throw new Error(detail);
   }
-  return res.json() as Promise<T>;
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  const bodyText = await res.text();
+  if (!bodyText.trim()) {
+    return undefined as T;
+  }
+  return JSON.parse(bodyText) as T;
 }
 
 export const api = {
-  getState: () => request<OperationalStateSnapshot>("/api/state"),
+  getState: (signal?: AbortSignal) => request<OperationalStateSnapshot>("/api/state", { signal }),
 
   getHealth: () =>
     request<{
@@ -59,33 +107,45 @@ export const api = {
       services: Record<string, string>;
     }>("/api/health"),
 
-  submitReport: (payload: EmergencyReportCreate) =>
+  submitReport: (payload: EmergencyReportCreate, token?: string | null) =>
     request<{ report: unknown; operation: ReliefPlan | null }>(
       "/api/reports?auto_orchestrate=true",
       {
         method: "POST",
         body: JSON.stringify(payload),
-      }
+      },
+      token
     ),
 
-  startFloodSimulation: () =>
-    request<SimulationStatus>("/api/simulation/flood/start", {
-      method: "POST",
-    }),
+  startFloodSimulation: (token?: string | null) =>
+    request<SimulationStatus>(
+      "/api/simulation/flood/start",
+      {
+        method: "POST",
+      },
+      token
+    ),
 
-  resetSimulation: () =>
-    request<{ status: string }>("/api/simulation/reset", {
-      method: "POST",
-    }),
+  resetSimulation: (token?: string | null) =>
+    request<{ status: string }>(
+      "/api/simulation/reset",
+      {
+        method: "POST",
+      },
+      token
+    ),
 
-  simulateRoadBlockage: (payload: {
-    name: string;
-    from_node: string;
-    to_node: string;
-    coordinates: Coordinates;
-    reason: string;
-    operation_id?: string;
-  }) => {
+  simulateRoadBlockage: (
+    payload: {
+      name: string;
+      from_node: string;
+      to_node: string;
+      coordinates: Coordinates;
+      reason: string;
+      operation_id?: string;
+    },
+    token?: string | null
+  ) => {
     const query = payload.operation_id
       ? `?operation_id=${encodeURIComponent(payload.operation_id)}`
       : "";
@@ -100,7 +160,8 @@ export const api = {
           coordinates: payload.coordinates,
           reason: payload.reason,
         }),
-      }
+      },
+      token
     );
   },
 
@@ -134,41 +195,50 @@ export const api = {
       token
     ),
 
-  startHackathonDemo: (autoAdvance = true) =>
+  startHackathonDemo: (autoAdvance = true, token?: string | null) =>
     request<DemoPresentationStatus>(
       `/api/demo/start?auto_advance=${autoAdvance ? "true" : "false"}&step_delay=2.4`,
-      { method: "POST" }
+      { method: "POST" },
+      token
     ),
 
-  pauseDemo: () =>
-    request<DemoPresentationStatus>("/api/demo/pause", { method: "POST" }),
+  pauseDemo: (token?: string | null) =>
+    request<DemoPresentationStatus>("/api/demo/pause", { method: "POST" }, token),
 
-  resumeDemo: () =>
-    request<DemoPresentationStatus>("/api/demo/resume", { method: "POST" }),
+  resumeDemo: (token?: string | null) =>
+    request<DemoPresentationStatus>("/api/demo/resume", { method: "POST" }, token),
 
-  nextDemoStage: () =>
-    request<DemoPresentationStatus>("/api/demo/next", { method: "POST" }),
+  nextDemoStage: (token?: string | null) =>
+    request<DemoPresentationStatus>("/api/demo/next", { method: "POST" }, token),
 
-  prevDemoStage: () =>
-    request<DemoPresentationStatus>("/api/demo/prev", { method: "POST" }),
+  prevDemoStage: (token?: string | null) =>
+    request<DemoPresentationStatus>("/api/demo/prev", { method: "POST" }, token),
 
-  resetDemo: () =>
-    request<DemoPresentationStatus>("/api/demo/reset", { method: "POST" }),
+  resetDemo: (token?: string | null) =>
+    request<DemoPresentationStatus>("/api/demo/reset", { method: "POST" }, token),
 
-  triggerWhatIfFlood: () =>
-    request<WhatIfResult>("/api/demo/what-if", { method: "POST" }),
+  triggerWhatIfFlood: (token?: string | null) =>
+    request<WhatIfResult>("/api/demo/what-if", { method: "POST" }, token),
 
-  startCustomSimulation: (payload: CustomSimulationRequest) =>
-    request<ReliefPlan>("/api/simulation/custom/start", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  startCustomSimulation: (payload: CustomSimulationRequest, token?: string | null) =>
+    request<ReliefPlan>(
+      "/api/simulation/custom/start",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      token
+    ),
 
-  getSettings: () => request<SafeSettingsView>("/api/settings"),
+  getSettings: (signal?: AbortSignal) => request<SafeSettingsView>("/api/settings", { signal }),
 
-  updateSettings: (payload: { demo_mode?: boolean }) =>
-    request<SafeSettingsView>("/api/settings", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  updateSettings: (payload: { demo_mode?: boolean }, token?: string | null) =>
+    request<SafeSettingsView>(
+      "/api/settings",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      token
+    ),
 };

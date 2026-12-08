@@ -23,7 +23,7 @@ class Settings(BaseSettings):
         default="http://localhost:5173,http://127.0.0.1:5173,https://frontend-seven-rho-cpok8fek2i.vercel.app"
     )
     cors_origin_regex: str = Field(
-        default=r"^https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.vercel\.app$"
+        default=r"^https://(?:frontend-[a-zA-Z0-9-]+|resqswarm[a-zA-Z0-9-]*)\.vercel\.app$"
     )
 
     gemini_api_key: str = Field(default="")

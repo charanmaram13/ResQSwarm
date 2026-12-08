@@ -14,6 +14,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onResetSystem,
 }) => {
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const adapters = [
     { name: "Google Gemini AI", configured: settings?.gemini_configured, fallback: "Deterministic JSON Reasoning" },
@@ -69,6 +71,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           Operational Controls
         </h3>
 
+        {error && (
+          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            {error}
+          </div>
+        )}
+
         <div className="cmd-subpanel flex items-center justify-between p-3 text-xs">
           <div>
             <div className="font-semibold text-[#172033]">Simulation / Demo Mode</div>
@@ -78,12 +86,15 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </div>
           <button
             type="button"
-            disabled={saving || !settings}
+            disabled={saving || resetting || !settings}
             onClick={async () => {
               if (!settings) return;
+              setError(null);
               setSaving(true);
               try {
                 await onToggleDemoMode(!settings.demo_mode);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Failed to update settings");
               } finally {
                 setSaving(false);
               }
@@ -110,11 +121,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         <button
           type="button"
-          onClick={onResetSystem}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#E5E7EB] bg-white px-4 py-2 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC]"
+          disabled={saving || resetting}
+          onClick={async () => {
+            setError(null);
+            setResetting(true);
+            try {
+              await onResetSystem();
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Failed to reset operational state");
+            } finally {
+              setResetting(false);
+            }
+          }}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-[#E5E7EB] bg-white px-4 py-2 text-xs font-semibold text-[#172033] hover:bg-[#F8FAFC] disabled:opacity-50"
         >
           <RotateCcw className="h-3.5 w-3.5 text-[#64748B]" />
-          <span>Reset All Operational State</span>
+          <span>{resetting ? "Resetting..." : "Reset All Operational State"}</span>
         </button>
       </section>
     </div>

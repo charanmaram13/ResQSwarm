@@ -37,8 +37,9 @@ class WebSocketManager:
         stale: list[WebSocket] = []
         for ws in clients:
             try:
-                await ws.send_json(message)
-            except Exception:
+                await asyncio.wait_for(ws.send_json(message), timeout=2.0)
+            except Exception as exc:
+                logger.debug("Dropping unresponsive WebSocket client: %s", exc)
                 stale.append(ws)
 
         if stale:

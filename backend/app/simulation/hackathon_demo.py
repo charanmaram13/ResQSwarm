@@ -155,6 +155,11 @@ class HackathonDemoController:
                     await self._broadcast_demo()
         except asyncio.CancelledError:
             logger.info("Guided demo auto-advance paused/cancelled")
+        except Exception as exc:
+            logger.exception("Guided demo auto-advance failed: %s", exc)
+            self.store.demo_status.active = False
+            self.store.demo_status.paused = False
+            await self._broadcast_demo()
 
     async def pause_demo(self) -> DemoPresentationStatus:
         self.store.demo_status.paused = True
@@ -190,6 +195,7 @@ class HackathonDemoController:
 
     async def reset_demo(self, broadcast: bool = True) -> DemoPresentationStatus:
         self._cancel_auto_task()
+        self.flood_runner.cancel_all()
         async with self._lock:
             self.store.reset_for_simulation()
             self._executed_stages.clear()
@@ -564,10 +570,12 @@ class HackathonDemoController:
 
         d_type = DisasterType(disaster_type)
         op_id = self.store.new_id("OP")
-        desc = description or (
+        default_desc = (
             f"Simulated {severity.value} {d_type.value.replace('_', ' ')} impact in {location_name} "
             f"affecting {affected_population:,} residents with urgent relief and medical needs."
         )
+        cleaned_desc = (description or "").strip()
+        desc = cleaned_desc if len(cleaned_desc) >= 10 else default_desc
         req = EmergencyReportCreate(
             disaster_type=d_type,
             location_name=location_name,

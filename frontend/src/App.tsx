@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Bell, Bot, Package, ShieldCheck } from "lucide-react";
 import { AgentActivityCentre } from "./components/AgentActivityCentre";
 import { AnalyticsPanel } from "./components/AnalyticsPanel";
@@ -48,38 +48,58 @@ export function App() {
   const [session, setSession] = useState<OperatorSession | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
+
   const loadState = useCallback(async () => {
+    const reqId = ++loadSeqRef.current;
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
     try {
       const [snapshot, safeSettings] = await Promise.all([
-        api.getState(),
-        api.getSettings().catch(() => null),
+        api.getState(controller.signal),
+        api.getSettings(controller.signal).catch(() => null),
       ]);
+      if (reqId !== loadSeqRef.current) return;
       setState(snapshot);
       if (safeSettings) {
         setSettingsView(safeSettings);
       }
       setBannerError(null);
     } catch (err) {
+      if (reqId !== loadSeqRef.current) return;
+      if (controller.signal.aborted) return;
       setBannerError(
         err instanceof Error
           ? `Backend connection error: ${err.message}`
           : "Unable to reach ResQSwarm backend"
       );
     } finally {
-      setLoading(false);
+      if (reqId === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     loadState();
     const unsub = subscribeAuth((sess) => setSession(sess));
-    return () => unsub();
+    return () => {
+      loadAbortRef.current?.abort();
+      unsub();
+    };
   }, [loadState]);
 
   const handleWsEvent = useCallback(
     (type: string, payload: unknown) => {
+      if (typeof payload !== "object" || payload === null) {
+        if (type === "state_update") loadState();
+        return;
+      }
       if (type === "agent_activity") {
         const event = payload as AgentActivityEvent;
+        if (typeof event.id !== "string") return;
         setState((prev) => {
           if (!prev) return prev;
           const exists = prev.agent_activities.some((a) => a.id === event.id);
@@ -91,29 +111,34 @@ export function App() {
         });
       } else if (type === "simulation_progress") {
         const sim = payload as SimulationStatus;
+        if (typeof sim.phase !== "string") return;
         setState((prev) => (prev ? { ...prev, simulation: sim } : prev));
         if (sim.phase === "awaiting_human_approval" || sim.phase === "completed") {
           loadState();
         }
       } else if (type === "simulation_timeline") {
         const data = payload as { timeline?: SimulationTimelineStep[] };
-        if (data?.timeline) {
+        if (Array.isArray(data.timeline)) {
           setState((prev) =>
             prev ? { ...prev, simulation_timeline: data.timeline! } : prev
           );
         }
       } else if (type === "demo_status") {
         const demo = payload as DemoPresentationStatus;
+        if (typeof demo.current_stage !== "number") return;
         setState((prev) => (prev ? { ...prev, demo } : prev));
         loadState();
       } else if (type === "weather_update") {
         const weather = payload as WeatherIntelligenceOutput;
+        if (!Array.isArray(weather.assessments)) return;
         setState((prev) => (prev ? { ...prev, weather } : prev));
       } else if (type === "what_if_update") {
         const whatIf = payload as WhatIfResult;
+        if (typeof whatIf.summary !== "string") return;
         setState((prev) => (prev ? { ...prev, what_if: whatIf } : prev));
       } else if (type === "alert") {
         const alert = payload as MonitoringAlert;
+        if (typeof alert.id !== "string") return;
         setState((prev) =>
           prev ? { ...prev, alerts: [alert, ...prev.alerts].slice(0, 30) } : prev
         );
@@ -124,7 +149,10 @@ export function App() {
     [loadState]
   );
 
-  const { connected: wsConnected } = useSwarmSocket({ onEvent: handleWsEvent });
+  const { connected: wsConnected } = useSwarmSocket({
+    onEvent: handleWsEvent,
+    token: session?.token,
+  });
 
   const activeOperation = useMemo(() => {
     if (!state || state.operations.length === 0) return null;
@@ -154,7 +182,7 @@ export function App() {
   }, [state]);
 
   const handleSubmitReport = async (payload: EmergencyReportCreate) => {
-    await api.submitReport(payload);
+    await api.submitReport(payload, session?.token);
     await loadState();
     setActiveSection("logistics");
   };
@@ -164,25 +192,28 @@ export function App() {
     const targetReport = state?.reports[0];
     const targetWh = state?.warehouses[0];
     try {
-      await api.simulateRoadBlockage({
-        name: targetReport
-          ? `Corridor to ${targetReport.location_name.split(" ")[0]} (Blocked Artery)`
-          : "Primary Relief Arterial (Blocked)",
-        from_node: targetWh?.id || "wh-central",
-        to_node: targetReport?.id || "zone-1",
-        coordinates: targetReport
-          ? {
-              lat: Number(
-                ((targetReport.coordinates.lat + (targetWh?.coordinates.lat || 13.0)) / 2).toFixed(5)
-              ),
-              lng: Number(
-                ((targetReport.coordinates.lng + (targetWh?.coordinates.lng || 80.2)) / 2).toFixed(5)
-              ),
-            }
-          : { lat: 12.9942, lng: 80.2194 },
-        reason: "Simulated corridor obstruction & waterlogging",
-        operation_id: activeOperation?.operation_id,
-      });
+      await api.simulateRoadBlockage(
+        {
+          name: targetReport
+            ? `Corridor to ${targetReport.location_name.split(" ")[0]} (Blocked Artery)`
+            : "Primary Relief Arterial (Blocked)",
+          from_node: targetWh?.id || "wh-central",
+          to_node: targetReport?.id || "zone-1",
+          coordinates: targetReport
+            ? {
+                lat: Number(
+                  ((targetReport.coordinates.lat + (targetWh?.coordinates.lat || 13.0)) / 2).toFixed(5)
+                ),
+                lng: Number(
+                  ((targetReport.coordinates.lng + (targetWh?.coordinates.lng || 80.2)) / 2).toFixed(5)
+                ),
+              }
+            : { lat: 12.9942, lng: 80.2194 },
+          reason: "Simulated corridor obstruction & waterlogging",
+          operation_id: activeOperation?.operation_id,
+        },
+        session?.token
+      );
       await loadState();
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : "Failed to simulate blockage");
@@ -211,23 +242,47 @@ export function App() {
   };
 
   const handleRunCustomSimulation = async (payload: CustomSimulationRequest) => {
-    await api.startCustomSimulation(payload);
-    await loadState();
+    try {
+      await api.startCustomSimulation(payload, session?.token);
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to run custom simulation";
+      setBannerError(msg);
+      throw err;
+    }
   };
 
   const handleStartMultiZoneDemo = async () => {
-    await api.startHackathonDemo(true);
-    await loadState();
+    try {
+      await api.startHackathonDemo(true, session?.token);
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to start multi-zone demo";
+      setBannerError(msg);
+      throw err;
+    }
   };
 
   const handleTriggerWhatIf = async () => {
-    await api.triggerWhatIfFlood();
-    await loadState();
+    try {
+      await api.triggerWhatIfFlood(session?.token);
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to trigger What-If flood escalation";
+      setBannerError(msg);
+      throw err;
+    }
   };
 
   const handleReset = async () => {
-    await api.resetDemo();
-    await loadState();
+    try {
+      await api.resetDemo(session?.token);
+      await loadState();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reset operational state";
+      setBannerError(msg);
+      throw err;
+    }
   };
 
   if (loading && !state) {
@@ -252,8 +307,12 @@ export function App() {
           onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
           onOpenAuthModal={() => setAuthModalOpen(true)}
           onSignOut={async () => {
-            await signOutOperator();
-            setSession(null);
+            try {
+              await signOutOperator();
+              setSession(null);
+            } catch (err) {
+              setBannerError(err instanceof Error ? err.message : "Failed to sign out");
+            }
           }}
         />
       )}
@@ -274,9 +333,21 @@ export function App() {
           {bannerError && (
             <div
               role="alert"
-              className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700"
             >
-              {bannerError}
+              <span>{bannerError}</span>
+              {!state && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoading(true);
+                    void loadState();
+                  }}
+                  className="rounded border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Retry Connection
+                </button>
+              )}
             </div>
           )}
 
@@ -654,7 +725,7 @@ export function App() {
               <SettingsPanel
                 settings={settingsView}
                 onToggleDemoMode={async (nextValue) => {
-                  const updated = await api.updateSettings({ demo_mode: nextValue });
+                  const updated = await api.updateSettings({ demo_mode: nextValue }, session?.token);
                   setSettingsView(updated);
                   await loadState();
                 }}

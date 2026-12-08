@@ -79,7 +79,7 @@ export const AgentActivityCentre: React.FC<AgentActivityCentreProps> = ({
                       </div>
                     </div>
                     <span
-                      className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${STATUS_BADGE[agent.status]}`}
+                      className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${STATUS_BADGE[agent.status] || STATUS_BADGE.idle}`}
                     >
                       {agent.status}
                     </span>
@@ -151,7 +151,7 @@ export const AgentActivityCentre: React.FC<AgentActivityCentreProps> = ({
                     )}
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${STATUS_BADGE[ev.status]}`}>
+                    <span className={`rounded border px-2 py-0.5 font-mono text-[10px] uppercase ${STATUS_BADGE[ev.status] || STATUS_BADGE.idle}`}>
                       {ev.status}
                     </span>
                     <span className="font-mono text-[10px] text-[#64748B]">

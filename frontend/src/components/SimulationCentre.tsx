@@ -41,11 +41,23 @@ export const SimulationCentre: React.FC<SimulationCentreProps> = ({
   const [lat, setLat] = useState(SIM_LOCATIONS[0].lat);
   const [lng, setLng] = useState(SIM_LOCATIONS[0].lng);
   const [severity, setSeverity] = useState<SeverityLevel>("critical");
-  const [affectedPopulation, setAffectedPopulation] = useState(4200);
+  const [affectedPopulationInput, setAffectedPopulationInput] = useState("4200");
   const [simulateBlockage, setSimulateBlockage] = useState(true);
   const [autoDispatch, setAutoDispatch] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const runAction = async (fn: () => Promise<void>, fallbackMsg: string) => {
+    setError(null);
+    setRunning(true);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : fallbackMsg);
+    } finally {
+      setRunning(false);
+    }
+  };
 
   const activeOp =
     state.operations.length > 0 ? state.operations[state.operations.length - 1] : null;
@@ -61,23 +73,21 @@ export const SimulationCentre: React.FC<SimulationCentreProps> = ({
 
   const handleTrigger = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
-    setRunning(true);
-    try {
-      await onRunCustomSimulation({
-        disaster_type: disasterType,
-        location_name: locationName,
-        coordinates: { lat, lng },
-        severity,
-        affected_population: Math.max(10, affectedPopulation),
-        simulate_road_blockage: simulateBlockage,
-        auto_dispatch: autoDispatch,
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Simulation failed");
-    } finally {
-      setRunning(false);
-    }
+    const parsedPop = Math.min(1000000, Math.max(10, Number(affectedPopulationInput) || 100));
+    setAffectedPopulationInput(String(parsedPop));
+    await runAction(
+      () =>
+        onRunCustomSimulation({
+          disaster_type: disasterType,
+          location_name: locationName,
+          coordinates: { lat, lng },
+          severity,
+          affected_population: parsedPop,
+          simulate_road_blockage: simulateBlockage,
+          auto_dispatch: autoDispatch,
+        }),
+      "Simulation failed"
+    );
   };
 
   return (
@@ -164,10 +174,14 @@ export const SimulationCentre: React.FC<SimulationCentreProps> = ({
               <input
                 id="sim-pop"
                 type="number"
-                min={50}
+                min={10}
                 max={1000000}
-                value={affectedPopulation}
-                onChange={(e) => setAffectedPopulation(Number(e.target.value) || 100)}
+                value={affectedPopulationInput}
+                onChange={(e) => setAffectedPopulationInput(e.target.value)}
+                onBlur={() => {
+                  const clamped = Math.min(1000000, Math.max(10, Number(affectedPopulationInput) || 100));
+                  setAffectedPopulationInput(String(clamped));
+                }}
                 className="w-full rounded-md border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs text-[#172033] focus:border-[#2563EB] focus:outline-none"
               />
             </div>
@@ -211,9 +225,9 @@ export const SimulationCentre: React.FC<SimulationCentreProps> = ({
             </button>
             <button
               type="button"
-              onClick={onReset}
+              onClick={() => void runAction(onReset, "Failed to reset simulation")}
               disabled={running}
-              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#172033] hover:bg-[#F8FAFC]"
+              className="inline-flex items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#172033] hover:bg-[#F8FAFC] disabled:opacity-60"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Reset</span>
@@ -223,17 +237,17 @@ export const SimulationCentre: React.FC<SimulationCentreProps> = ({
           <div className="flex flex-wrap gap-2 border-t border-[#E5E7EB] pt-2.5">
             <button
               type="button"
-              onClick={onStartMultiZoneFloodDemo}
+              onClick={() => void runAction(onStartMultiZoneFloodDemo, "Failed to start flood demo")}
               disabled={running}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-medium text-[#172033] hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E7EB] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-medium text-[#172033] hover:bg-slate-100 disabled:opacity-60"
             >
               Run 3-Location Flood Demo
             </button>
             <button
               type="button"
-              onClick={onTriggerWhatIf}
+              onClick={() => void runAction(onTriggerWhatIf, "Failed to trigger What-If escalation")}
               disabled={running}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-60"
             >
               <CloudLightning className="h-3.5 w-3.5" />
               <span>What-If Flood Escalation</span>

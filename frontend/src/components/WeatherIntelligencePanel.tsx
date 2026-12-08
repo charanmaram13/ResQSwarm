@@ -20,7 +20,8 @@ const SOURCE_STYLE: Record<string, { label: string; cls: string }> = {
 };
 
 export const WeatherIntelligencePanel: React.FC<WeatherIntelligencePanelProps> = ({ weather }) => {
-  const sourceBadge = weather ? SOURCE_STYLE[weather.data_source] : SOURCE_STYLE.simulated;
+  const sourceBadge =
+    (weather && SOURCE_STYLE[weather.data_source]) || SOURCE_STYLE.simulated;
 
   return (
     <section className="cmd-panel p-4" aria-label="Weather Conditions and Risk">
@@ -46,7 +47,7 @@ export const WeatherIntelligencePanel: React.FC<WeatherIntelligencePanelProps> =
                 <div className="flex items-start justify-between gap-2">
                   <h3 className="text-xs font-semibold text-[#172033]">{w.location_name}</h3>
                   <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${RISK_STYLE[w.risk_level]}`}
+                    className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${RISK_STYLE[w.risk_level] || RISK_STYLE.moderate}`}
                   >
                     {w.risk_level}
                   </span>

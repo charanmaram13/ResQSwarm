@@ -56,9 +56,48 @@ const WEATHER_OVERLAY_COLOR: Record<WeatherRiskLevel, string> = {
   low: "#059669",
 };
 
+interface GoogleMapOverlay {
+  setMap: (map: GoogleMapInstance | null) => void;
+  addListener?: (eventName: string, handler: (ev?: GoogleMapClickEvent) => void) => void;
+}
+
+interface GoogleMapClickEvent {
+  latLng?: Coordinates;
+}
+
+interface GoogleLatLngBounds {
+  extend: (coord: Coordinates) => void;
+}
+
+interface GoogleMapInstance {
+  fitBounds: (bounds: GoogleLatLngBounds, padding?: number) => void;
+}
+
+interface GoogleInfoWindow {
+  setContent: (html: string) => void;
+  setPosition: (pos: Coordinates) => void;
+  open: (options: { anchor?: GoogleMapOverlay; map: GoogleMapInstance } | GoogleMapInstance) => void;
+}
+
+interface GoogleMapsNamespace {
+  Map: new (el: HTMLElement, options: Record<string, unknown>) => GoogleMapInstance;
+  InfoWindow: new () => GoogleInfoWindow;
+  LatLngBounds: new () => GoogleLatLngBounds;
+  Marker: new (options: Record<string, unknown>) => GoogleMapOverlay;
+  Circle: new (options: Record<string, unknown>) => GoogleMapOverlay;
+  Polyline: new (options: Record<string, unknown>) => GoogleMapOverlay;
+  SymbolPath: {
+    CIRCLE: unknown;
+    BACKWARD_CLOSED_ARROW: unknown;
+  };
+  event?: {
+    clearInstanceListeners?: (instance: unknown) => void;
+  };
+}
+
 declare global {
   interface Window {
-    google?: any;
+    google?: { maps?: GoogleMapsNamespace };
     gm_authFailure?: () => void;
   }
 }
@@ -98,10 +137,10 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
   const [zoom, setZoom] = useState<number>(1);
 
   const googleMapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<any>(null);
-  const infoWindowRef = useRef<any>(null);
-  const overlaysRef = useRef<Array<{ setMap: (map: any) => void }>>([]);
-  const hasFittedBoundsRef = useRef(false);
+  const mapInstanceRef = useRef<GoogleMapInstance | null>(null);
+  const infoWindowRef = useRef<GoogleInfoWindow | null>(null);
+  const overlaysRef = useRef<GoogleMapOverlay[]>([]);
+  const lastFittedReportSigRef = useRef<string | null>(null);
 
   const routes: OptimizedRoute[] = activeOperation?.route_plan.routes || [];
 
@@ -157,33 +196,57 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
 
     setMapsStatus("loading");
     setMapsError(null);
+    let active = true;
 
     const prevAuthFailure = window.gm_authFailure;
     window.gm_authFailure = () => {
-      setMapsStatus("error");
-      setMapsError(
-        "Google Maps authentication failed (check API key restrictions or billing). Vector fallback active."
-      );
-      setMapMode("tactical");
+      if (active) {
+        setMapsStatus("error");
+        setMapsError(
+          "Google Maps authentication failed (check API key restrictions or billing). Vector fallback active."
+        );
+        setMapMode("tactical");
+      }
       if (typeof prevAuthFailure === "function") prevAuthFailure();
     };
 
     const existing = document.getElementById("google-maps-script") as HTMLScriptElement | null;
     if (existing) {
+      const timeoutId = window.setTimeout(() => {
+        if (active && !window.google?.maps) {
+          setMapsStatus("error");
+          setMapsError("Google Maps JS API timed out. Vector fallback active.");
+          setMapMode("tactical");
+        }
+      }, 10000);
       const onLoad = () => {
-        if (window.google?.maps) {
+        window.clearTimeout(timeoutId);
+        if (active && window.google?.maps) {
           setMapsStatus("connected");
           setMapsError(null);
         }
       };
+      const onError = () => {
+        window.clearTimeout(timeoutId);
+        if (active) {
+          setMapsStatus("error");
+          setMapsError("Unable to load Google Maps JS API (network or key blocked). Vector fallback active.");
+          setMapMode("tactical");
+        }
+      };
       existing.addEventListener("load", onLoad);
+      existing.addEventListener("error", onError);
       return () => {
+        active = false;
+        window.clearTimeout(timeoutId);
         existing.removeEventListener("load", onLoad);
+        existing.removeEventListener("error", onError);
+        window.gm_authFailure = prevAuthFailure;
       };
     }
 
     const timeoutId = window.setTimeout(() => {
-      if (!window.google?.maps) {
+      if (active && !window.google?.maps) {
         setMapsStatus("error");
         setMapsError("Google Maps JS API timed out. Vector fallback active.");
         setMapMode("tactical");
@@ -197,6 +260,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     script.defer = true;
     script.onload = () => {
       window.clearTimeout(timeoutId);
+      if (!active) return;
       if (window.google?.maps) {
         setMapsStatus("connected");
         setMapsError(null);
@@ -208,6 +272,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     };
     script.onerror = () => {
       window.clearTimeout(timeoutId);
+      if (!active) return;
       setMapsStatus("error");
       setMapsError("Unable to load Google Maps JS API (network or key blocked). Vector fallback active.");
       setMapMode("tactical");
@@ -215,7 +280,9 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     document.head.appendChild(script);
 
     return () => {
+      active = false;
       window.clearTimeout(timeoutId);
+      window.gm_authFailure = prevAuthFailure;
     };
   }, [mapMode, hasMapsKey, googleMapsApiKey]);
 
@@ -241,21 +308,24 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         fullscreenControl: true,
       });
       infoWindowRef.current = new g.InfoWindow();
-      hasFittedBoundsRef.current = false;
+      lastFittedReportSigRef.current = null;
     }
 
     const map = mapInstanceRef.current;
     const infoWindow = infoWindowRef.current;
 
-    // Clear previous overlays without recreating map instance
-    overlaysRef.current.forEach((ov) => ov.setMap(null));
+    // Clear previous overlays and their listeners without recreating map instance
+    overlaysRef.current.forEach((ov) => {
+      g.event?.clearInstanceListeners?.(ov);
+      ov.setMap(null);
+    });
     overlaysRef.current = [];
 
     const latLngBounds = new g.LatLngBounds();
     let pointCount = 0;
 
-    const bindPopup = (marker: any, summary: string, html: string) => {
-      marker.addListener("click", () => {
+    const bindPopup = (marker: GoogleMapOverlay, summary: string, html: string) => {
+      marker.addListener?.("click", () => {
         setSelectedLabel(summary);
         if (infoWindow) {
           infoWindow.setContent(`<div style="font-family:Inter,sans-serif;color:#172033;font-size:12px;line-height:1.4;max-width:240px;">${html}</div>`);
@@ -379,7 +449,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       bindPopup(
         marker,
         summary,
-        `<strong>${escapeHtml(rep.location_name)}</strong><br/>Severity: <strong>${sev.toUpperCase()}</strong><br/>Type: ${escapeHtml(rep.disaster_type)}<br/>Affected: ${rep.affected_population.toLocaleString()}`
+        `<strong>${escapeHtml(rep.location_name)}</strong><br/>Severity: <strong>${escapeHtml(sev.toUpperCase())}</strong><br/>Type: ${escapeHtml(rep.disaster_type)}<br/>Affected: ${rep.affected_population.toLocaleString()}`
       );
       overlaysRef.current.push(marker);
       latLngBounds.extend(rep.coordinates);
@@ -476,7 +546,7 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
         strokeWeight: 4,
         map,
       });
-      polyline.addListener("click", (ev: any) => {
+      polyline.addListener?.("click", (ev?: GoogleMapClickEvent) => {
         const summary = `${rt.route_id} (${rt.vehicle_callsign}): ${rt.origin_name} -> ${rt.destination_name} (${rt.total_distance_km} km, ${rt.estimated_duration_min} min)`;
         setSelectedLabel(summary);
         if (infoWindow && ev?.latLng) {
@@ -490,9 +560,10 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
       overlaysRef.current.push(polyline);
     });
 
-    if (pointCount > 1 && !hasFittedBoundsRef.current) {
+    const reportSig = reports.map((r) => r.id).join(",");
+    if (pointCount > 1 && lastFittedReportSigRef.current !== reportSig) {
       map.fitBounds(latLngBounds, 40);
-      hasFittedBoundsRef.current = true;
+      lastFittedReportSigRef.current = reportSig;
     }
   }, [
     mapMode,
@@ -508,15 +579,26 @@ export const DisasterMap: React.FC<DisasterMapProps> = ({
     showWeatherOverlay,
   ]);
 
-  // Reset map instance when switching away from Google Maps so re-mounting re-attaches cleanly
+  // Reset map instance & listeners when switching away from Google Maps or unmounting
   useEffect(() => {
-    if (mapMode !== "google") {
-      overlaysRef.current.forEach((ov) => ov.setMap(null));
+    const clearOverlays = () => {
+      const clearListeners = window.google?.maps?.event?.clearInstanceListeners;
+      overlaysRef.current.forEach((ov) => {
+        clearListeners?.(ov);
+        ov.setMap(null);
+      });
       overlaysRef.current = [];
       mapInstanceRef.current = null;
       infoWindowRef.current = null;
-      hasFittedBoundsRef.current = false;
+      lastFittedReportSigRef.current = null;
+    };
+
+    if (mapMode !== "google") {
+      clearOverlays();
     }
+    return () => {
+      clearOverlays();
+    };
   }, [mapMode]);
 
   const mapHeightClass = compact ? "h-[340px]" : "h-[480px]";

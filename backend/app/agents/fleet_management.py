@@ -11,7 +11,6 @@ from app.models.schemas import (
     DisasterIntelligenceOutput,
     DisasterType,
     FleetPlanOutput,
-    ResourceAllocation,
     ResourcePlanOutput,
     Vehicle,
     VehicleAssignment,
@@ -62,7 +61,10 @@ class FleetManagementAgent(BaseAgent):
             load_units = _allocation_load_units(alloc)
             assessment = assessment_by_id.get(alloc.location_id)
             is_flood = assessment is not None and assessment.disaster_type == DisasterType.FLOOD
-            wh = self.store.warehouses[alloc.warehouse_id]
+            wh = self.store.warehouses.get(alloc.warehouse_id)
+            if not wh:
+                unassigned.append(alloc.location_name)
+                continue
 
             # Prefer unused available vehicle from the same depot (or closest depot) with sufficient capacity
             candidates = [
@@ -83,7 +85,7 @@ class FleetManagementAgent(BaseAgent):
                 continue
 
             # Score candidates by capacity fit, depot match, and distance
-            def score_vehicle(v: Vehicle) -> tuple:
+            def score_vehicle(v: Vehicle) -> tuple[int, int, float, int]:
                 same_depot = 0 if v.home_warehouse_id == alloc.warehouse_id else 1
                 fits_capacity = 0 if (vehicle_loads.get(v.id, 0) + load_units <= v.capacity_units) else 1
                 dist = haversine_km(v.current_coordinates, wh.coordinates)

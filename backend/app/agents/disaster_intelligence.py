@@ -217,6 +217,13 @@ class DisasterIntelligenceAgent(BaseAgent):
             fallback_factory=deterministic_fallback,
         )
 
+        # Validate semantic completeness when an external provider returns output
+        expected_ids = {r.id for r in reports}
+        returned_ids = {a.report_id for a in output.assessments}
+        if not output.assessments or not expected_ids.issubset(returned_ids):
+            output = deterministic_fallback()
+            provider = "simulated-deterministic"
+
         # Validate & update reports with computed severity/urgency
         output.ai_provider = provider
         report_map = {r.id: r for r in reports}

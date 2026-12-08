@@ -3,7 +3,7 @@ import {
   getAuth,
   signInWithEmailAndPassword,
   signOut as fbSignOut,
-  onAuthStateChanged,
+  onIdTokenChanged,
   type Auth,
 } from "firebase/auth";
 
@@ -77,18 +77,22 @@ export function subscribeAuth(cb: (session: OperatorSession | null) => void): ()
     cb(DEFAULT_DEMO_SESSION);
     return () => {};
   }
-  return onAuthStateChanged(authInstance, async (user) => {
+  return onIdTokenChanged(authInstance, async (user) => {
     if (!user) {
       cb(null);
       return;
     }
-    const token = await user.getIdToken();
-    cb({
-      uid: user.uid,
-      email: user.email || "operator@resqswarm.local",
-      displayName: user.displayName || user.email || "Firebase Operator",
-      mode: "firebase",
-      token,
-    });
+    try {
+      const token = await user.getIdToken();
+      cb({
+        uid: user.uid,
+        email: user.email || "operator@resqswarm.local",
+        displayName: user.displayName || user.email || "Firebase Operator",
+        mode: "firebase",
+        token,
+      });
+    } catch {
+      cb(null);
+    }
   });
 }

@@ -15,7 +15,7 @@ export const HumanApprovalCentre: React.FC<HumanApprovalCentreProps> = ({
   onApprove,
   onReject,
 }) => {
-  const [notes, setNotes] = useState("");
+  const [notesByOp, setNotesByOp] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,13 +24,18 @@ export const HumanApprovalCentre: React.FC<HumanApprovalCentreProps> = ({
   const handleAction = async (opId: string, action: "approve" | "reject") => {
     setError(null);
     setBusyId(opId);
+    const opNotes = notesByOp[opId] || "";
     try {
       if (action === "approve") {
-        await onApprove(opId, notes);
+        await onApprove(opId, opNotes);
       } else {
-        await onReject(opId, notes || "Rejected by command supervisor");
+        await onReject(opId, opNotes || "Rejected by command supervisor");
       }
-      setNotes("");
+      setNotesByOp((prev) => {
+        const next = { ...prev };
+        delete next[opId];
+        return next;
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to submit decision");
     } finally {
@@ -116,8 +121,10 @@ export const HumanApprovalCentre: React.FC<HumanApprovalCentreProps> = ({
           <div className="flex flex-col gap-2.5 border-t border-[#E5E7EB] pt-3 sm:flex-row sm:items-center sm:justify-between">
             <input
               type="text"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              value={notesByOp[plan.operation_id] || ""}
+              onChange={(e) =>
+                setNotesByOp((prev) => ({ ...prev, [plan.operation_id]: e.target.value }))
+              }
               placeholder={`Authorization notes as ${operatorName} (optional)...`}
               aria-label="Supervisor notes"
               className="flex-1 rounded-md border border-[#E5E7EB] bg-white px-3 py-1.5 text-xs text-[#172033] focus:border-[#2563EB] focus:outline-none"

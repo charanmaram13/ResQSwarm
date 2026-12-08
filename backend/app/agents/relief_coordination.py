@@ -14,6 +14,7 @@ from app.models.schemas import (
     OperationStatus,
     ReliefPlan,
     ResourcePlanOutput,
+    ResourceType,
     RouteOptimizationOutput,
 )
 from app.services.gemini_service import GeminiService
@@ -57,9 +58,15 @@ class ReliefCoordinationAgent(BaseAgent):
         )
 
         # Match each optimized route leg with its allocation resources
-        alloc_map: Dict[tuple[str, str], Dict] = {}
+        alloc_map: Dict[tuple[str, str], Dict[ResourceType, int]] = {}
         for alloc in resource_plan.allocations:
             alloc_map[(alloc.location_id, alloc.warehouse_id)] = alloc.allocated
+
+        existing_by_loc = (
+            {item.location_id: item for item in existing_plan.delivery_schedule}
+            if existing_plan
+            else {}
+        )
 
         schedule: List[DeliveryScheduleItem] = []
         for idx, route in enumerate(route_plan.routes, start=1):
@@ -72,6 +79,14 @@ class ReliefCoordinationAgent(BaseAgent):
                     if alloc.location_id == route.destination_location_id:
                         resources = alloc.allocated
                         break
+            prev_item = existing_by_loc.get(route.destination_location_id)
+            item_progress = prev_item.progress_pct if prev_item else 0.0
+            if not existing_plan or existing_plan.status == OperationStatus.AWAITING_APPROVAL:
+                item_status = "pending_approval"
+            elif prev_item and prev_item.status in ("en_route", "delivering", "delivered", "cancelled"):
+                item_status = prev_item.status
+            else:
+                item_status = "rerouted"
             schedule.append(
                 DeliveryScheduleItem(
                     delivery_id=f"DEL-{idx:03d}",
@@ -84,8 +99,8 @@ class ReliefCoordinationAgent(BaseAgent):
                     eta_minutes=route.estimated_duration_min,
                     distance_km=route.total_distance_km,
                     priority_rank=route.priority_rank,
-                    status="pending_approval" if not existing_plan or existing_plan.status == OperationStatus.AWAITING_APPROVAL else "rerouted",
-                    progress_pct=0.0,
+                    status=item_status,
+                    progress_pct=item_progress,
                 )
             )
 
@@ -117,11 +132,7 @@ class ReliefCoordinationAgent(BaseAgent):
             fallback_explanation,
         )
 
-        status = (
-            existing_plan.status
-            if existing_plan and existing_plan.status in (OperationStatus.IN_PROGRESS, OperationStatus.DISPATCHED)
-            else OperationStatus.AWAITING_APPROVAL
-        )
+        status = existing_plan.status if existing_plan else OperationStatus.AWAITING_APPROVAL
 
         plan = ReliefPlan(
             operation_id=operation_id,
@@ -137,6 +148,7 @@ class ReliefCoordinationAgent(BaseAgent):
             requires_human_approval=True,
             approved_by=existing_plan.approved_by if existing_plan else None,
             approved_at=existing_plan.approved_at if existing_plan else None,
+            rejection_reason=existing_plan.rejection_reason if existing_plan else None,
             is_simulated=True,
         )
 

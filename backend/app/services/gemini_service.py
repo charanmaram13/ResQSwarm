@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, Optional, Type, TypeVar
+from typing import Any, Callable, Dict, Optional, Type, TypeVar
 
 from pydantic import BaseModel
 
@@ -39,14 +39,14 @@ class GeminiService:
         self,
         prompt: str,
         response_model: Type[T],
-        fallback_factory: Any,
+        fallback_factory: Callable[[], T],
         system_instruction: str = "",
     ) -> tuple[T, str]:
         """
         Attempt Gemini structured JSON generation and validate via Pydantic.
-        Falls back cleanly to deterministic logic if API key is unavailable or call fails.
+        Falls back cleanly to deterministic logic if demo_mode is active, API key is unavailable, or call fails.
         """
-        if self._client is not None and self.settings.has_gemini_key:
+        if self.is_live:
             try:
                 from google.genai import types  # type: ignore
 
@@ -76,7 +76,7 @@ class GeminiService:
 
     def summarize_plan(self, context: Dict[str, Any], fallback_text: str) -> tuple[str, str]:
         """Generate a concise human-readable explanation for an approval plan."""
-        if self._client is not None and self.settings.has_gemini_key:
+        if self.is_live:
             try:
                 prompt = (
                     "Summarize this emergency relief plan concisely (3-4 sentences) for a human "

@@ -198,7 +198,7 @@ def solve_relief_routes(
 
         # Construct route legs for each stop in OR-Tools optimized sequence
         prev_idx = 0
-        for seq_pos, dest_idx in enumerate(ordered_indices[1:], start=1):
+        for dest_idx in ordered_indices[1:]:
             leg_km, detours, avoided = pair_detours[(prev_idx, dest_idx)]
             waypoints = [
                 RouteWaypoint(
@@ -226,14 +226,15 @@ def solve_relief_routes(
             speed = max(20.0, vehicle.speed_kmh * (0.85 if avoided else 1.0))
             duration_min = round((leg_km / speed) * 60.0 + 4.0, 1)
             stop_alloc = valid_stops[dest_idx - 1]
+            stop_wh = warehouses.get(stop_alloc.warehouse_id) or origin_wh
 
             routes.append(
                 OptimizedRoute(
                     route_id=f"RT-{route_counter:03d}",
                     vehicle_id=vehicle.id,
                     vehicle_callsign=vehicle.callsign,
-                    origin_warehouse_id=nodes[prev_idx][0],
-                    origin_name=nodes[prev_idx][1],
+                    origin_warehouse_id=stop_wh.id,
+                    origin_name=stop_wh.name,
                     destination_location_id=nodes[dest_idx][0],
                     destination_name=nodes[dest_idx][1],
                     waypoints=waypoints,

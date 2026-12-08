@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+
+logger = logging.getLogger(__name__)
 
 from app.agents.command_orchestrator import CommandOrchestratorAgent
 from app.config import get_settings
@@ -121,6 +125,7 @@ async def list_reports() -> List[EmergencyReport]:
 async def create_and_analyze_report(
     payload: EmergencyReportCreate,
     auto_orchestrate: bool = Query(default=True),
+    _operator: Dict[str, Any] = Depends(require_operator),
 ) -> Dict[str, Any]:
     report = EmergencyReport(id=store.new_id("REP"), **payload.model_dump())
     store.reports[report.id] = report
@@ -142,7 +147,10 @@ async def create_and_analyze_report(
 
 
 @router.post("/orchestrate", response_model=ReliefPlan)
-async def orchestrate_pending_reports(report_ids: Optional[List[str]] = None) -> ReliefPlan:
+async def orchestrate_pending_reports(
+    report_ids: Optional[List[str]] = None,
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> ReliefPlan:
     if report_ids:
         selected = [store.reports[rid] for rid in report_ids if rid in store.reports]
     else:
@@ -175,6 +183,7 @@ async def list_blockages() -> List[RoadBlockage]:
 async def simulate_road_blockage(
     payload: RoadBlockageCreate,
     operation_id: Optional[str] = Query(default=None),
+    _operator: Dict[str, Any] = Depends(require_operator),
 ) -> Dict[str, Any]:
     blockage = RoadBlockage(
         id=store.new_id("BLK"),
@@ -249,10 +258,15 @@ async def reject_operation(
         )
     except KeyError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @router.post("/operations/{operation_id}/advance-delivery", response_model=ReliefPlan)
-async def advance_delivery(operation_id: str) -> ReliefPlan:
+async def advance_delivery(
+    operation_id: str,
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> ReliefPlan:
     """Manually step delivery progress (useful for testing or deterministic progression)."""
     plan = store.operations.get(operation_id)
     if not plan:
@@ -269,6 +283,7 @@ async def advance_delivery(operation_id: str) -> ReliefPlan:
         store.simulation_timeline = build_simulation_timeline(active_step=8, completed_up_to=8)
     else:
         store.simulation_timeline = build_simulation_timeline(active_step=7, completed_up_to=6)
+    firebase_service.persist_operation("operations", operation_id, plan.model_dump())
     await ws_manager.broadcast("state_update", {"operation_id": operation_id, "event": "delivery_progress"})
     return plan
 
@@ -297,6 +312,7 @@ async def list_shelters() -> List[EmergencyShelter]:
 async def start_custom_simulation(
     payload: CustomSimulationRequest,
     fast_mode: bool = Query(default=False),
+    _operator: Dict[str, Any] = Depends(require_operator),
 ) -> ReliefPlan:
     return await demo_controller.run_custom_simulation(
         disaster_type=payload.disaster_type.value,
@@ -327,7 +343,10 @@ async def get_safe_settings() -> SafeSettingsView:
 
 
 @router.post("/settings", response_model=SafeSettingsView)
-async def update_safe_settings(payload: SettingsUpdateRequest) -> SafeSettingsView:
+async def update_safe_settings(
+    payload: SettingsUpdateRequest,
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> SafeSettingsView:
     s = get_settings()
     if payload.demo_mode is not None:
         s.demo_mode = payload.demo_mode
@@ -345,7 +364,10 @@ async def get_analytics() -> List[IncidentAnalyticsRecord]:
 
 
 @router.post("/simulation/flood/start", response_model=SimulationStatus)
-async def start_flood_simulation(fast_mode: bool = Query(default=False)) -> SimulationStatus:
+async def start_flood_simulation(
+    fast_mode: bool = Query(default=False),
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> SimulationStatus:
     return await sim_runner.start_flood_simulation(fast_mode=fast_mode)
 
 
@@ -355,7 +377,9 @@ async def get_simulation_status() -> SimulationStatus:
 
 
 @router.post("/simulation/reset", response_model=Dict[str, str])
-async def reset_simulation() -> Dict[str, str]:
+async def reset_simulation(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> Dict[str, str]:
     await demo_controller.reset_demo()
     return {"status": "reset"}
 
@@ -384,42 +408,79 @@ async def get_demo_status() -> DemoPresentationStatus:
 async def start_hackathon_demo(
     auto_advance: bool = Query(default=True),
     step_delay: float = Query(default=2.2, ge=0.1, le=10.0),
+    _operator: Dict[str, Any] = Depends(require_operator),
 ) -> DemoPresentationStatus:
     return await demo_controller.start_demo(auto_advance=auto_advance, step_delay=step_delay)
 
 
 @router.post("/demo/pause", response_model=DemoPresentationStatus)
-async def pause_hackathon_demo() -> DemoPresentationStatus:
+async def pause_hackathon_demo(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> DemoPresentationStatus:
     return await demo_controller.pause_demo()
 
 
 @router.post("/demo/resume", response_model=DemoPresentationStatus)
-async def resume_hackathon_demo() -> DemoPresentationStatus:
+async def resume_hackathon_demo(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> DemoPresentationStatus:
     return await demo_controller.resume_demo()
 
 
 @router.post("/demo/next", response_model=DemoPresentationStatus)
-async def next_hackathon_demo_stage() -> DemoPresentationStatus:
+async def next_hackathon_demo_stage(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> DemoPresentationStatus:
     return await demo_controller.next_stage()
 
 
 @router.post("/demo/prev", response_model=DemoPresentationStatus)
-async def prev_hackathon_demo_stage() -> DemoPresentationStatus:
+async def prev_hackathon_demo_stage(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> DemoPresentationStatus:
     return await demo_controller.previous_stage()
 
 
 @router.post("/demo/reset", response_model=DemoPresentationStatus)
-async def reset_hackathon_demo() -> DemoPresentationStatus:
+async def reset_hackathon_demo(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> DemoPresentationStatus:
     return await demo_controller.reset_demo()
 
 
 @router.post("/demo/what-if", response_model=WhatIfResult)
-async def trigger_what_if_flood() -> WhatIfResult:
+async def trigger_what_if_flood(
+    _operator: Dict[str, Any] = Depends(require_operator),
+) -> WhatIfResult:
     return await demo_controller.trigger_what_if_flood_worsens()
+
+
+def _is_ws_origin_allowed(origin: Optional[str]) -> bool:
+    if not origin:
+        return True
+    cleaned = origin.strip().rstrip("/")
+    if cleaned in ("http://testserver", "https://testserver"):
+        return True
+    settings = get_settings()
+    if cleaned in settings.cors_origin_list:
+        return True
+    if settings.cors_origin_regex and re.match(settings.cors_origin_regex, cleaned):
+        return True
+    return False
 
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
+    origin = websocket.headers.get("origin")
+    if not _is_ws_origin_allowed(origin):
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    try:
+        firebase_service.verify_websocket_auth(websocket)
+    except HTTPException:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
     await ws_manager.connect(websocket)
     try:
         # Send initial state snapshot on connect
@@ -435,9 +496,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         while True:
             # Keep connection alive and accept optional ping messages
             msg = await websocket.receive_text()
-            if msg == "ping":
+            if len(msg) <= 256 and msg == "ping":
                 await websocket.send_json({"type": "pong", "payload": {}})
     except WebSocketDisconnect:
         await ws_manager.disconnect(websocket)
-    except Exception:
+    except Exception as exc:
+        logger.debug("WebSocket session terminated: %s", exc)
         await ws_manager.disconnect(websocket)

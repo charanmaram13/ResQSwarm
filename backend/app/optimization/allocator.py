@@ -40,6 +40,20 @@ def allocate_resources(
             warehouses.values(),
             key=lambda wh: haversine_km(wh.coordinates, item.coordinates),
         )
+        if not ranked_wh:
+            for resource_type, needed_qty in item.required_resources.items():
+                if needed_qty > 0:
+                    shortages.append(
+                        ResourceShortage(
+                            location_id=item.report_id,
+                            location_name=item.location_name,
+                            resource=resource_type,
+                            shortfall_units=needed_qty,
+                            severity=item.severity,
+                        )
+                    )
+            warnings.append(f"No relief warehouses available for {item.location_name}; emergency resupply needed.")
+            continue
         primary_wh = ranked_wh[0]
 
         remaining_need = dict(item.required_resources)

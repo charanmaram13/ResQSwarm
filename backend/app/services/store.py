@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from copy import deepcopy
 from typing import Dict, List, Optional
@@ -316,6 +317,7 @@ class OperationalStore:
     """Holds all live & simulated ResQSwarm state in memory."""
 
     def __init__(self) -> None:
+        self._lock = asyncio.Lock()
         self.reports: Dict[str, EmergencyReport] = {}
         self.warehouses: Dict[str, Warehouse] = _initial_warehouses()
         self.hospitals: Dict[str, Hospital] = _initial_hospitals()
@@ -342,6 +344,11 @@ class OperationalStore:
             blocked_road_simulated=False,
             message="System ready. Submit reports or launch a simulation.",
         )
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        """Async lock guarding multi-step operational state transitions."""
+        return self._lock
 
     def reset_for_simulation(self) -> None:
         """Reset operational state cleanly while preserving seeded historical analytics."""

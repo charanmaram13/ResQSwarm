@@ -142,6 +142,14 @@ class DisasterIntelligenceItem(BaseModel):
     reasoning: str
     ai_provider: str = "simulated-deterministic"
 
+    @field_validator("required_resources")
+    @classmethod
+    def validate_non_negative_resources(cls, v: Dict[ResourceType, int]) -> Dict[ResourceType, int]:
+        for rt, qty in v.items():
+            if qty < 0:
+                raise ValueError(f"Resource quantity for {rt.value} must be non-negative")
+        return v
+
 
 class DisasterIntelligenceOutput(BaseModel):
     assessments: List[DisasterIntelligenceItem]
@@ -339,6 +347,11 @@ class RoadBlockageCreate(BaseModel):
     coordinates: Coordinates
     reason: str = Field(..., min_length=3, max_length=300)
 
+    @field_validator("name", "from_node", "to_node", "reason")
+    @classmethod
+    def sanitize_fields(cls, v: str) -> str:
+        return re.sub(r"[<>]", "", v).strip()
+
 
 class AgentActivityEvent(BaseModel):
     id: str
@@ -532,6 +545,22 @@ class CustomSimulationRequest(BaseModel):
     description: Optional[str] = Field(default=None, max_length=1000)
     simulate_road_blockage: bool = True
     auto_dispatch: bool = True
+
+    @field_validator("location_name")
+    @classmethod
+    def sanitize_location(cls, v: str) -> str:
+        cleaned = re.sub(r"[<>]", "", v).strip()
+        if len(cleaned) < 2:
+            raise ValueError("location_name must contain at least 2 valid characters")
+        return cleaned
+
+    @field_validator("description")
+    @classmethod
+    def sanitize_description(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = re.sub(r"[<>]", "", v).strip()
+        return cleaned or None
 
 
 class SimulationTimelineStep(BaseModel):

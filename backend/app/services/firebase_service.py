@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 from typing import Any, Dict, Optional
 
-from fastapi import Header, HTTPException, status
+from fastapi import Header, HTTPException, WebSocket, status
 
 from app.config import Settings, get_settings
 
@@ -74,18 +75,31 @@ class FirebaseService:
                 decoded = self._auth.verify_id_token(token)
                 return {"uid": decoded.get("uid"), "email": decoded.get("email"), "mode": "firebase"}
             except Exception as exc:
+                logger.warning("Firebase ID token verification failed: %s", exc)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail=f"Invalid Firebase ID token: {exc}",
+                    detail="Invalid Firebase ID token",
                 ) from exc
 
-        if token == self.settings.operator_api_secret:
+        if hmac.compare_digest(token, self.settings.operator_api_secret):
             return {"uid": "local-operator", "email": "operator@resqswarm.local", "mode": "local-secret"}
 
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid operator credentials",
         )
+
+
+    def verify_websocket_auth(self, websocket: WebSocket) -> Dict[str, Any]:
+        """Verify WebSocket credentials when REQUIRE_AUTH is enabled."""
+        if not self.settings.require_auth:
+            return {"uid": "demo-operator", "email": "commander@resqswarm.local", "mode": "demo"}
+        auth_header = websocket.headers.get("authorization")
+        if not auth_header:
+            token = (websocket.query_params.get("token") or "").strip()
+            if token:
+                auth_header = f"Bearer {token}"
+        return self.verify_bearer_token(auth_header)
 
 
 firebase_service = FirebaseService()
