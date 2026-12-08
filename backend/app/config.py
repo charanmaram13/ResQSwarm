@@ -19,7 +19,12 @@ class Settings(BaseSettings):
     app_env: str = Field(default="development")
     demo_mode: bool = Field(default=True)
     log_level: str = Field(default="INFO")
-    cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+    cors_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173,https://frontend-seven-rho-cpok8fek2i.vercel.app"
+    )
+    cors_origin_regex: str = Field(
+        default=r"^https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.vercel\.app$"
+    )
 
     gemini_api_key: str = Field(default="")
     gemini_model: str = Field(default="gemini-2.5-flash")
@@ -35,7 +40,11 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> List[str]:
-        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.cors_origins.split(",")
+            if origin.strip()
+        ]
 
     @property
     def has_gemini_key(self) -> bool:

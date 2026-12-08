@@ -109,3 +109,37 @@ def test_require_auth_blocks_unauthenticated_dispatch(monkeypatch):
     finally:
         monkeypatch.setattr(firebase_service.settings, "require_auth", get_settings().require_auth)
 
+
+def test_cors_allows_vercel_and_localhost_origins_and_blocks_unknown():
+    allowed_origins = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://frontend-seven-rho-cpok8fek2i.vercel.app",
+        "https://resqswarm-preview-abc.vercel.app",
+    ]
+    for origin in allowed_origins:
+        preflight = client.options(
+            "/api/state",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == origin
+
+        health = client.get("/api/health", headers={"Origin": origin})
+        assert health.status_code == 200
+        assert health.headers.get("access-control-allow-origin") == origin
+
+    disallowed = client.options(
+        "/api/state",
+        headers={
+            "Origin": "https://untrusted.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert disallowed.status_code == 400
+    assert disallowed.headers.get("access-control-allow-origin") is None
+

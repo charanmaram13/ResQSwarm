@@ -10,7 +10,11 @@ import type {
   WhatIfResult,
 } from "../types/resqswarm";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const DEFAULT_PROD_API_URL = "https://resqswarm.onrender.com";
+const RAW_API_BASE =
+  import.meta.env.VITE_API_BASE_URL?.trim() ||
+  (import.meta.env.PROD ? DEFAULT_PROD_API_URL : "");
+const API_BASE = RAW_API_BASE.replace(/\/+$/, "");
 
 async function request<T>(
   path: string,
@@ -18,7 +22,7 @@ async function request<T>(
   token?: string | null
 ): Promise<T> {
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(options.body !== undefined ? { "Content-Type": "application/json" } : {}),
     ...((options.headers as Record<string, string>) || {}),
   };
   if (token) {

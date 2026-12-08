@@ -16,9 +16,19 @@ export function useSwarmSocket({ onEvent }: SocketOptions) {
     let unmounted = false;
 
     const getWsUrl = () => {
-      const configured = import.meta.env.VITE_WS_BASE_URL;
-      if (configured) {
-        return `${configured.replace(/\/$/, "")}/api/ws`;
+      const configuredWs = import.meta.env.VITE_WS_BASE_URL?.trim();
+      if (configuredWs) {
+        return `${configuredWs.replace(/\/+$/, "")}/api/ws`;
+      }
+      const configuredApi =
+        import.meta.env.VITE_API_BASE_URL?.trim() ||
+        (import.meta.env.PROD ? "https://resqswarm.onrender.com" : "");
+      if (configuredApi) {
+        const wsBase = configuredApi
+          .replace(/\/+$/, "")
+          .replace(/^https:\/\//i, "wss://")
+          .replace(/^http:\/\//i, "ws://");
+        return `${wsBase}/api/ws`;
       }
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
       return `${proto}//${window.location.host}/api/ws`;
